@@ -5,6 +5,19 @@ import plotly.express as px
 import statsmodels.api as sm
 from pathlib import Path
 
+
+# --------------------------------------------------
+# CLEAN UP COLUMN NAMES FOR DISPLAY
+# --------------------------------------------------
+
+def clean_column_names(df):
+    # Replace underscores with spaces and capitalize words.
+    # This only changes how column names appear in tables.
+    return df.rename(
+        columns=lambda col: col.replace("_", " ").title()
+    )
+
+
 st.set_page_config(
     page_title="Gull & Grind Dashboard",
     page_icon="☕",
@@ -13,7 +26,7 @@ st.set_page_config(
 st.title("Gull & Grind Café & Creamery")
 st.subheader("Sales Performance Dashboard")
 
-# Load datasets
+# Loadung datasets
 DATA_DIR = Path("data")
 
 @st.cache_data
@@ -37,7 +50,7 @@ sales, stores, calendar = load_data()
 
 st.sidebar.header("Dashboard Filters")
 
-# Allow the user to select individual stores
+# Allows the user to select individual stores
 store_options = stores["store_name"].tolist()
 
 selected_stores = st.sidebar.multiselect(
@@ -66,7 +79,8 @@ measure = st.sidebar.selectbox(
         "coffee_sales",
         "ice_cream_sales",
         "food_sales"
-    ]
+    ],
+    format_func=lambda x: x.replace("_", " ").title()
 )
 
 # Translate column names into readable labels
@@ -95,6 +109,11 @@ if len(date_range) == 2:
         (filtered["date"].dt.date >= start_date) &
         (filtered["date"].dt.date <= end_date)
     ]
+
+# Stop the dashboard if no stores are selected.
+if filtered.empty:
+    st.warning("No data available. Please select at least one store and a valid date range.")
+    st.stop()
 
 # --------------------------------------------------
 # OVERVIEW METRICS
@@ -145,11 +164,12 @@ selected_end = filtered["date"].max()
 previous_start = selected_start - pd.DateOffset(years=1)
 previous_end = selected_end - pd.DateOffset(years=1)
 
-# Get historical sales from the previous year.
+# Get historical sales from the previous year
+# using the selected store names.
 previous_year_data = sales[
     (sales["date"] >= previous_start) &
     (sales["date"] <= previous_end) &
-    (sales["store_id"].isin(selected_stores))
+    (sales["store_name"].isin(selected_stores))
 ]
 
 # Calculate sales for both periods.
@@ -210,7 +230,7 @@ fig_map = px.scatter_map(
 # Make store markers larger and easier to identify.
 fig_map.update_traces(
     marker=dict(
-        size=20,
+        size=30,
         opacity=0.9
     )
 )
@@ -311,6 +331,7 @@ trend_measure = st.selectbox(
         "ice_cream_sales",
         "food_sales"
     ],
+    format_func=lambda x: x.replace("_", " ").title(),
     key="trend_measure"
 )
 
@@ -373,7 +394,7 @@ st.caption(
 
 # Display the underlying trend data
 with st.expander("View Trend Data"):
-    st.dataframe(trend_results)
+    st.dataframe(clean_column_names(trend_results))
 
 # --------------------------------------------------
 # SALES PATTERNS
@@ -643,6 +664,7 @@ weather_product = st.selectbox(
         "ice_cream_sales",
         "food_sales"
     ],
+    format_func=lambda x: x.replace("_", " ").title(),
     key="weather_product"
 )
 
@@ -724,6 +746,13 @@ efficiency_by_store = (
         ["sales_per_customer", "customers_per_staff_hour"]
     ].mean().reset_index()
 )
+# Replace underscores with spaces in the table headings.
+efficiency_by_store.columns = (
+    efficiency_by_store.columns
+    .str.replace("_", " ")
+    .str.title()
+)
+
 
 st.dataframe(efficiency_by_store, use_container_width=True)
 
@@ -745,24 +774,69 @@ promotion_comparison = (
     .mean()
     .reset_index()
 )
+# Convert promotion values into readable legend labels.
+promotion_comparison["promo"] = promotion_comparison["promo"].map({
+    0: "Non-Promo Day",
+    1: "Promo Day"
+})
 
 # Create a chart comparing promotion and ordinary days
+# Create five separate store charts comparing promotion
+# days with ordinary days.
 fig_promo = px.bar(
     promotion_comparison,
     x="weekday",
     y="total_sales",
-    color="promo",
+color="promo",
+color_discrete_map={
+    "Non-Promo Day": "white",
+    "Promo Day": "steelblue"
+}, 
     barmode="group",
     facet_col="store_name",
     facet_col_wrap=2,
+
+    # Add spacing between the individual store charts.
+    facet_col_spacing=0.12,
+    facet_row_spacing=0.18,
+
     labels={
         "weekday": "Day of Week",
-        "total_sales": "Average Daily Sales ($)",
+        "total_sales": "Average Sales ($)",
         "promo": "Promotion"
     },
-    title="Average Sales on Promotion vs Ordinary Days"
+    title="Promotion Days vs Ordinary Days by Store"
 )
 
+# Make the store names in the chart titles readable.
+fig_promo.for_each_annotation(
+    lambda a: a.update(
+        text=a.text.split("=")[-1].replace("_", " ").title()
+    )
+)
+
+# Use one shared Y-axis title to prevent overlapping labels.
+fig_promo.update_yaxes(
+    title_text="Average Sales ($)"
+)
+
+
+
+# Improve spacing, chart height and weekday labels.
+# Improve spacing and chart height.
+fig_promo.update_layout(
+    height=1000,
+    margin=dict(l=100, r=40, t=100, b=100),
+    legend_title_text="Promotion Status"
+)
+
+
+fig_promo.update_xaxes(
+    title_text="Day of Week",
+    tickangle=-30
+)
+
+# Display the finished charts.
 st.plotly_chart(fig_promo, use_container_width=True)
 
 st.caption(
@@ -801,7 +875,12 @@ col3.metric("2026 Calendar Days", len(calendar))
 st.subheader("Missing Values")
 
 # Count missing values in the historical dataset
-missing_values = sales.isna().sum()
+# Exclude holiday and event columns because blank entries
+# can be expected when no holiday or event is occurring.
+missing_values = sales.drop(
+    columns=["holiday", "event"],
+    errors="ignore"
+).isna().sum()
 
 missing_table = (
     missing_values[missing_values > 0]
@@ -809,8 +888,14 @@ missing_table = (
     .reset_index()
 )
 
+# Make the original dataset column names easier to read.
 missing_table.columns = ["Column", "Missing Records"]
 
+missing_table["Column"] = (
+    missing_table["Column"]
+    .str.replace("_", " ")
+    .str.title()
+)
 if missing_table.empty:
     st.success("No missing values were found in the historical dataset.")
 else:
@@ -819,7 +904,9 @@ else:
 
 st.caption(
     "Missing values are excluded from calculations that require the "
-    "missing information. They are not automatically treated as zero."
+    "missing information. They are not automatically treated as zero. ")
+st.caption(
+    "Instances of missng data for events or holidays was removed as it created exagerrated missing data values."
 )
 
 # --------------------------------------------------
@@ -834,6 +921,12 @@ closed_summary = (
     .groupby("store_name")
     .size()
     .reset_index(name="Closed Days")
+)
+# Replace underscores with spaces in the table headings.
+closed_summary.columns = (
+    closed_summary.columns
+    .str.replace("_", " ")
+    .str.title()
 )
 
 st.dataframe(closed_summary, use_container_width=True)
@@ -853,7 +946,7 @@ st.markdown("""
 - Historical sales cover 2022–2025.
 - Port Dalhousie operates seasonally, from April to October.
 - Niagara Falls opened on May 17, 2024.
-- Prices increase by 3% on April 1, 2026.
+- Prices increased by 3% on April 1, 2026.
 - Weather information is shared across stores for each date.
 - Missing information is handled separately from recorded zero values.
 """)
@@ -1347,6 +1440,10 @@ forecast_monthly.columns = [
 # DISPLAY MONTHLY COMPARISON
 # --------------------------------------------------
 
+# --------------------------------------------------
+# DISPLAY MONTHLY COMPARISON
+# --------------------------------------------------
+
 # Combine actual and forecast monthly sales.
 monthly_comparison = actual_monthly.merge(
     forecast_monthly,
@@ -1373,42 +1470,30 @@ monthly_chart = px.bar(
     }
 )
 
-st.plotly_chart(
-    monthly_chart,
-    use_container_width=True
+# Replace the default column names with readable legend entries.
+monthly_chart.for_each_trace(
+    lambda trace: trace.update(
+        name={
+            "actual_sales": "2025 Actual",
+            "forecast_sales": "2026 Forecast"
+        }.get(trace.name, trace.name)
+    )
 )
 
+# Display the chart.
+st.plotly_chart(
+    monthly_chart,
+    use_container_width=True,
+    key="monthly_sales_comparison"
+)
 # --------------------------------------------------
 # WEEKLY SALES COMPARISON
 # --------------------------------------------------
 
 st.subheader("Weekly Sales Comparison")
 
-# Calculate the Monday of each week in 2025.
-actual_2025["week_start"] = (
-    actual_2025["date"]
-    - pd.to_timedelta(
-        actual_2025["date"].dt.weekday,
-        unit="D"
-    )
-)
 
-# Group 2025 actual sales by week.
-actual_weekly = (
-    actual_2025.groupby("week_start")["total_sales"]
-    .sum()
-    .reset_index()
-)
-
-actual_weekly.columns = [
-    "week_start",
-    "actual_sales"
-]
-
-# --------------------------------------------------
-# PREPARE WEEKLY SALES COMPARISON
-# --------------------------------------------------
-
+# prep weekly sales comparison
 # Find the Monday starting each week for 2025 actual sales
 actual_2025["week_start"] = (
     actual_2025["date"]
@@ -1471,12 +1556,11 @@ weekly_comparison = actual_weekly.merge(
 weekly_comparison = weekly_comparison.sort_values("week_number")
 
 # Create the weekly comparison chart.
-# Create a cleaner weekly comparison chart
 weekly_chart = px.line(
     weekly_comparison,
     x="week_number",
     y=["actual_sales", "forecast_sales"],
-    markers=True,  # Shows individual weekly data points
+    markers=True,
     title="Weekly Sales: 2025 Actual vs 2026 Forecast",
     labels={
         "week_number": "Week of Year",
@@ -1485,20 +1569,34 @@ weekly_chart = px.line(
     }
 )
 
-# Keep the weeks in chronological order
+# Replace the default column names with readable legend entries.
+weekly_chart.for_each_trace(
+    lambda trace: trace.update(
+        name={
+            "actual_sales": "2025 Actual",
+            "forecast_sales": "2026 Forecast"
+        }.get(trace.name, trace.name)
+    )
+)
+
+# Keep the weeks in chronological order.
 weekly_chart.update_xaxes(
     dtick=4,
     title="Week of Year"
 )
 
-# Improve the chart's appearance
+# Improve the chart's appearance.
 weekly_chart.update_layout(
     hovermode="x unified",
     legend_title="Sales Type"
 )
 
-st.plotly_chart(weekly_chart, use_container_width=True)
-
+# Display the chart.
+st.plotly_chart(
+    weekly_chart,
+    use_container_width=True,
+    key="weekly_sales_comparison"
+)
 
 # --------------------------------------------------
 # COMBINE BOTH YEARS
@@ -1544,6 +1642,8 @@ comparison_chart["Year"] = comparison_chart["Year"].replace({
     "forecast_sales": "2026 Forecast"
 })
 
+
+
 fig_comparison = px.bar(
     comparison_chart,
     x="month_name",
@@ -1558,10 +1658,17 @@ fig_comparison = px.bar(
         ]
     },
     labels={
-        "month_name": "Month",
-        "Sales": "Total Sales ($)"
-    },
+    "month_name": "Month",
+    "Sales": "Total Sales ($)",
+    "Year": "Sales Period"
+},
+    
     title="2025 Actual Sales vs 2026 Forecast Sales"
+)
+
+# Clean up the legend title.
+fig_comparison.update_layout(
+    legend_title_text="Sales Period"
 )
 
 st.plotly_chart(
@@ -1769,5 +1876,5 @@ st.metric(
 
 st.write(
     "This calculation averages percentage errors across "
-    "individual stores and weeks, as required by the assignment."
+    "individual stores and weeks."
 )
