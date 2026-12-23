@@ -1,0 +1,17 @@
+streamlit
+pandas
+numpy
+statsmodels
+plotly
+scikit-learn
+
+scikit-learn
+
+
+import streamlit as st
+import streamlit as st
+import pandas as pd
+import numpy as np
+import plotly.express as px
+import statsmodels.api as sm
+from pathlib import Path
